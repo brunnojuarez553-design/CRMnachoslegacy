@@ -45,3 +45,21 @@ npm run build
 Las pruebas ejecutan las migraciones en PostgreSQL embebido y verifican transacciones, rollback, reintentos, aislamiento de empresas, permisos y SMS entrantes. También prueban campos de intake, firmas y flujos interactivos de registros vacíos, edición de clientes y guardado de avances sin Twilio. Las pruebas no envían mensajes ni modifican la base de producción.
 
 El endpoint web incorpora una limitación básica por instancia. Para tráfico abierto elevado, configurar protección/rate limiting persistente en el hosting. Las pruebas locales no sustituyen la verificación en el Supabase y Vercel reales de Nacho.
+
+
+## Avisos de consultas por correo
+
+Cada nueva consulta guardada mediante `saveIntake` (web, landing, asistente y carga manual de casos) genera un aviso destinado a `contact@nachoslegacybodyshop.com`. El correo contiene los datos completos, enlaces para llamar/enviar SMS/responder, enlace al caso y a cada foto, y una copia `.txt` adjunta. No se descargan archivos de URLs proporcionadas por clientes; las fotos se abren mediante sus enlaces HTTPS. Los cambios de un cliente existente y los mensajes de SMS de una conversación no se notifican como consultas web nuevas.
+
+Activación en Vercel del CRM:
+
+- `RESEND_API_KEY`: clave privada de envío de Resend, limitada al dominio autorizado.
+- `INTAKE_EMAIL_FROM`: remitente del dominio verificado, por ejemplo `Nacho’s Legacy <consultas@avisos.nachoslegacy.com>` una vez verificado ese subdominio. No utilizar una dirección sin verificar.
+- `INTAKE_EMAIL_TO=contact@nachoslegacybodyshop.com`.
+- `INTAKE_EMAIL_ENABLED=true`: habilitar después de verificar el remitente.
+- `CRM_PUBLIC_URL=https://www.nachoslegacy.online`.
+- `CRON_SECRET`: secreto aleatorio privado para autenticar los reintentos de Vercel.
+
+La consulta se guarda antes de enviar el aviso. Los avisos se registran en la tabla existente `webhook_events`, con `provider=intake_email`; no se requiere SQL nuevo. Si falta el proveedor quedan pendientes. `Configuración → Avisos de consultas por correo` muestra el estado y permite reintentar hasta cinco avisos por acción. También hay un proceso diario de recuperación (13:00 UTC). La clave de idempotencia evita duplicados de Resend durante 24 horas. Un resultado incierto con más de 23 horas desde el primer intento se marca para revisar el proveedor antes de reenviar, evitando duplicados fuera de ese plazo. «Aceptado para envío» no significa «entregado en la bandeja de entrada»; comprobar la entrega en Resend.
+
+Solo se notifican consultas que entren después del despliegue; no se envía de forma retroactiva todo el historial. La cola no envía correos de pruebas locales. Verificar en producción con un envío controlado después de habilitar las credenciales y confirmar su recepción en el buzón de Nacho.

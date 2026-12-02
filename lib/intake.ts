@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { notifyNewIntake } from "./intake-notifications";
 export function normalizePhone(value: string) {
   let digits = value.replace(/[^0-9]/g, "");
   if (digits.length === 10 && !value.trim().startsWith("+")) digits = "1" + digits;
@@ -20,5 +21,14 @@ export function allowedOrigins() { return (process.env.INTAKE_ALLOWED_ORIGINS ||
 export async function saveIntake(supabase: ReturnType<typeof import("./supabase/admin").createAdminClient>, companyId: string, body: z.infer<typeof Intake>) {
   const {data,error} = await supabase.rpc("create_nachos_intake", {p_company_id:companyId,p_payload:body});
   if (error) throw error;
-  return data as {caseId:string;caseNumber:string;duplicate:boolean};
+  const saved = data as {caseId:string;caseNumber:string;duplicate:boolean};
+  // Saving the inquiry is the primary operation. A mail outage must not lose
+  // it or make the website invite the customer to submit it a second time.
+  let emailNotification = "pending";
+  try {
+    const {data:record,error:readError}=await supabase.from("collision_cases").select("created_at").eq("id",saved.caseId).eq("company_id",companyId).single();
+    if(readError||!record)throw new Error("Unable to read saved intake time");
+    emailNotification=await notifyNewIntake(supabase,companyId,{...saved,receivedAt:record.created_at,body});
+  } catch { console.error("Intake saved; email notification remains unconfirmed",{caseId:saved.caseId}); }
+  return {...saved,emailNotification};
 }
