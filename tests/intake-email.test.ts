@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Intake, saveIntake } from "../lib/intake";
 import { buildIntakeEmail, emailConfiguration, type IntakeEmailInput } from "../lib/intake-email";
 import { notifyNewIntake, retryIntakeEmails } from "../lib/intake-notifications";
+import { createClient } from "@supabase/supabase-js";
 
 const input:IntakeEmailInput={caseId:"00000000-0000-4000-8000-000000000004",caseNumber:"NL-TEST",receivedAt:"2026-12-02T15:00:00Z",body:Intake.parse({submissionId:"00000000-0000-4000-8000-000000000001",name:"Cliente de prueba",email:"client@example.com",phone:"+14845550111",vehicle:{year:2022,make:"Honda",model:"Accord",raw:"Honda Accord 2022",vin:"TEST-VIN"},intakeType:"collision",preferredLanguage:"es",description:"Daño trasero\nNecesita evaluación.",damageArea:"Paragolpes",drivable:false,vehicleLocation:"Lansdowne",insuranceCompany:"GEICO",hasClaim:false,claimNumber:"CLAIM-TEST",photos:[{url:"https://example.com/photo.jpg"}],attribution:{source:"instagram",medium:"form",landing:"/bio",referrer:"https://example.com/",campaign:"test",utm_source:"instagram",utm_medium:"social",utm_campaign:"bio"}})};
 const envKeys=["INTAKE_EMAIL_ENABLED","INTAKE_EMAIL_FROM","INTAKE_EMAIL_TO","RESEND_API_KEY","CRM_PUBLIC_URL"];
@@ -22,7 +23,7 @@ function database(){
    let operation="read",payload:any,filters:((row:any)=>boolean)[]=[],maximum=Infinity;
    const query:any={
     select(){return query;},order(){return query;},limit(value:number){maximum=value;return query;},
-    eq(key:string,value:any){filters.push(row=>{const actual=key.includes("->>")?String(row.payload[key.split("->>")[1]]):row[key];return typeof value==="object"?JSON.stringify(actual)===JSON.stringify(value):actual===value;});return query;},
+    eq(key:string,value:any){filters.push(row=>{const actual=key.includes("->>")?String(row.payload[key.split("->>")[1]]):row[key];return key==="payload"?JSON.stringify(actual)===String(value):typeof value==="object"?JSON.stringify(actual)===JSON.stringify(value):actual===value;});return query;},
     is(key:string,value:any){filters.push(row=>row[key]===value);return query;},
     insert(value:any){operation="insert";payload=value;return query;},update(value:any){operation="update";payload=value;return query;},
     run(){
@@ -73,6 +74,16 @@ test("notification queue, retries and provider idempotency",async t=>{
    const result=await retryIntakeEmails(db as any,"company");assert.equal(result.sent,1);assert.equal(requests.length,2);assert.deepEqual(requests[0],requests[1]);
    assert.equal(await notifyNewIntake(db as any,"company",input),"sent");assert.equal(requests.length,2);assert(db.rows.webhook_events[0].processed_at);
    const payload=JSON.parse(requests[0].body);assert.deepEqual(payload.to,["contact@nachoslegacybodyshop.com"]);assert.equal(payload.reply_to,"client@example.com");
+  });
+  await t.test("PostgREST claim filter serializes the JSON snapshot using the real Supabase client",async()=>{
+   configured();const payload={companyId:"company",caseId:input.caseId,email:buildIntakeEmail(input)};let jsonFilter="";
+   const supabase=createClient("https://example.supabase.co","test-key",{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:async(url,options)=>{
+    const requestUrl=new URL(String(url));
+    if(requestUrl.pathname.endsWith("/companies"))return new Response(JSON.stringify({id:"company"}),{headers:{"Content-Type":"application/json"}});
+    if(options?.method==="PATCH"){jsonFilter=requestUrl.searchParams.get("payload")||"";return new Response("null",{headers:{"Content-Type":"application/json"}});}
+    return new Response(JSON.stringify({id:1,event_type:`new_intake:company:${input.caseId}`,payload,processed_at:null}),{headers:{"Content-Type":"application/json"}});
+   }}});
+   assert.equal(await notifyNewIntake(supabase,"company",input),"pending");assert.equal(jsonFilter,`eq.${JSON.stringify(payload)}`);
   });
   await t.test("provider acceptance followed by database failure retries with the same idempotency key",async()=>{
    configured();const db=database();db.failAcknowledgement();const requests:string[]=[];

@@ -22,7 +22,7 @@ export async function deliverNotification(admin:Admin, event:Event):Promise<Noti
   const payload:Payload={...event.payload,delivery:event.payload.delivery||{from:configuration.from,to:[configuration.to]},first_attempt_at:event.payload.first_attempt_at||new Date().toISOString()};
   // Persist the exact delivery request before contacting the provider. The CAS
   // prevents two workers from claiming the same row with different snapshots.
-  const {data:claimed,error:claimError}=await admin.from("webhook_events").update({payload}).eq("id",event.id).eq("payload",event.payload).is("processed_at",null).select("id").maybeSingle();
+  const {data:claimed,error:claimError}=await admin.from("webhook_events").update({payload}).eq("id",event.id).eq("payload",JSON.stringify(event.payload)).is("processed_at",null).select("id").maybeSingle();
   if(claimError)throw claimError;
   if(!claimed)return "pending";
   try {
